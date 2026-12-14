@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Maqueta 3D interactiva</title>
+<meta name="claude:search" content="Visor 3D interactivo de una maqueta arquitectónica de madera: casa contemporánea de volúmenes apilados sobre una base pequeña, con fondo gris de estudio. Se rota con el trackpad o el mouse, se acerca con pellizco o rueda y tiene botones para girar automáticamente y volver a la vista inicial. Parecido a un visor de producto 3D.">
+<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@500;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:radial-gradient(120% 90% at 50% 35%,#a7a9ac 0%,#808285 55%,#535558 100%);color:#fff;font:16px/1.5 "Inter Tight",system-ui,sans-serif;overflow:hidden}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+header{position:fixed;top:0;left:0;right:0;padding:18px 20px;display:flex;justify-content:space-between;align-items:flex-start;gap:12px;pointer-events:none;z-index:2}
+h1{margin:0;font-weight:600;font-size:clamp(22px,4vw,34px);line-height:1.05;text-shadow:0 1px 12px rgba(0,0,0,.25)}
+header p{margin:4px 0 0;font-size:14px;color:rgba(255,255,255,.88)}
+#load{font-size:14px;background:rgba(20,21,23,.55);padding:6px 12px;border-radius:999px;white-space:nowrap}
+#c{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:grab}
+#c:active{cursor:grabbing}
+nav{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);display:flex;gap:8px;background:rgba(20,21,23,.55);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);padding:6px;border-radius:999px;z-index:2}
+button{font:500 15px "Inter Tight",system-ui,sans-serif;color:#fff;background:transparent;border:0;border-radius:999px;min-height:44px;padding:0 18px;cursor:pointer;white-space:nowrap}
+button:hover{background:rgba(255,255,255,.12)}
+button[aria-pressed=true]{background:#fff;color:#141517}
+button:focus-visible{outline:2px solid #fff;outline-offset:2px}
+#hs{position:fixed;inset:0;pointer-events:none;z-index:1}
+.hot{position:absolute;left:0;top:0;width:44px;height:44px;margin:-22px 0 0 -22px;border:0;padding:0;background:none;pointer-events:auto;cursor:pointer;transition:opacity .2s}
+.hot span{position:absolute;inset:9px;border-radius:50%;background:#fff;color:#141517;font:600 14px/26px "Inter Tight",sans-serif;text-align:center;box-shadow:0 2px 10px rgba(0,0,0,.35)}
+.hot::before{content:"";position:absolute;inset:6px;border-radius:50%;border:2px solid rgba(255,255,255,.8);animation:pulse 2s ease-out infinite}
+@keyframes pulse{0%{transform:scale(.8);opacity:1}100%{transform:scale(1.6);opacity:0}}
+.hot.off{opacity:0;pointer-events:none}
+.hot[aria-expanded=true] span{background:#ff4f00;color:#fff}
+#pop{position:fixed;z-index:3;width:min(300px,calc(100vw - 24px));background:#fff;color:#141517;border-radius:14px;overflow:hidden;box-shadow:0 18px 50px rgba(0,0,0,.35);opacity:0;transform:translateY(6px);transition:opacity .18s,transform .18s;pointer-events:none}
+#pop.on{opacity:1;transform:none;pointer-events:auto}
+#pop img{display:block;width:100%;aspect-ratio:4/3;object-fit:cover;background:#ddd}
+#pop div{padding:12px 14px 14px}
+#pop b{display:block;font-size:17px;line-height:1.2}
+#pop small{display:block;font-size:13px;color:#ff4f00;margin:2px 0 6px;font-weight:600}
+#pop p{margin:0;font-size:14px;line-height:1.45;color:#3a3b3d}
+</style>
+<header>
+  <div>
+    <h1>Maqueta — casa de volúmenes apilados</h1>
+    <p>Arrastra para rotar · pellizca o rueda para acercar · dos dedos o clic derecho para mover · toca los puntos para ver materiales</p>
+  </div>
+  <span id="load">Cargando…</span>
+</header>
+<canvas id="c" aria-label="Maqueta 3D de madera de una casa contemporánea; arrastra para rotar"></canvas>
+<div id="hs"></div>
+<div id="pop" role="dialog" aria-live="polite"><img alt=""><div><small></small><b></b><p></p></div></div>
+<nav>
+  <button id="spin" aria-pressed="true">Giro automático</button>
+  <button id="reset">Vista inicial</button>
+</nav>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+{
+  const canvas = document.getElementById('c');
+  const load = document.getElementById('load');
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
+  renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+  renderer.toneMapping = THREE.AgXToneMapping;
+  renderer.toneMappingExposure = 1.15;
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+  const scene = new THREE.Scene();
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+  scene.environmentIntensity = 0.55;
+
+  const cam = new THREE.PerspectiveCamera(30, 1, 0.5, 400);
+  const HOME_POS = new THREE.Vector3(-24, 18, 32), HOME_T = new THREE.Vector3(0.6, 4.0, 0.5);
+  cam.position.copy(HOME_POS);
+
+  const sun = new THREE.DirectionalLight(0xffffff, 2.6);
+  sun.position.set(-16, 26, 18); sun.castShadow = true;
+  sun.shadow.mapSize.set(2048, 2048);
+  Object.assign(sun.shadow.camera, { left: -14, right: 14, top: 14, bottom: -14, near: 1, far: 80 });
+  sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.03; sun.shadow.radius = 4;
+  scene.add(sun, new THREE.HemisphereLight(0xffffff, 0x777777, 0.6));
+
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(200, 200), new THREE.ShadowMaterial({ opacity: 0.28 }));
+  ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true; scene.add(ground);
+
+
+  const HOTS = [
+    { p: [3.2, 1.05, 3.05], tag: 'Muros', t: 'Basswood 3 mm', d: 'Placas de basswood cortadas a láser, con la veta en vertical. Las esquinas van a hueso y se lijan antes de armar.', img: 'img/detalle_madera.webp' },
+    { p: [2.9, 5.0, 3.3], tag: 'Barandales', t: 'Varilla metálica 0.8 mm', d: 'Balaustres de alambre galvanizado a cada 16 cm a escala, con pasamanos superior soldado en frío.', img: 'img/detalle_barandal.webp' },
+    { p: [-1.0, 8.7, 2.75], tag: 'Ventanas', t: 'Acetato ahumado 0.5 mm', d: 'Acetato oscuro montado detrás del vano, con manguetes de basswood teñido de 1 mm.', img: 'img/detalle_acetato.webp' },
+  ];
+  const controls = new OrbitControls(cam, canvas);
+  controls.target.copy(HOME_T);
+  controls.enableDamping = true; controls.dampingFactor = 0.08;
+  controls.minDistance = 10; controls.maxDistance = 70;
+  controls.maxPolarAngle = Math.PI * 0.49;
+  controls.autoRotate = true; controls.autoRotateSpeed = 0.6;
+  controls.update();
+
+  new GLTFLoader().load('maqueta.glb', gltf => {
+    gltf.scene.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+    scene.add(gltf.scene); model = gltf.scene;
+    load.style.display = 'none';
+  }, e => { if (e.total) load.textContent = `Cargando… ${Math.round(e.loaded / e.total * 100)}%`; },
+  err => { load.textContent = 'No se pudo cargar el modelo'; console.error(err); });
+
+  const resize = () => {
+    const w = innerWidth, h = innerHeight;
+    renderer.setSize(w, h, false); cam.aspect = w / h;
+    cam.fov = w < h ? 42 : 30; cam.updateProjectionMatrix();
+  };
+  addEventListener('resize', resize); resize();
+
+  const spin = document.getElementById('spin');
+  let idle;
+  controls.addEventListener('start', () => { clearTimeout(idle); controls.autoRotate = false; });
+  controls.addEventListener('end', () => {
+    if (spin.getAttribute('aria-pressed') === 'true') idle = setTimeout(() => { if (active < 0) controls.autoRotate = true; }, 2500);
+  });
+  spin.addEventListener('click', () => {
+    const on = spin.getAttribute('aria-pressed') !== 'true';
+    spin.setAttribute('aria-pressed', String(on)); controls.autoRotate = on;
+  });
+  document.getElementById('reset').addEventListener('click', () => {
+    cam.position.copy(HOME_POS); controls.target.copy(HOME_T); controls.update();
+  });
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) { controls.autoRotate = false; spin.setAttribute('aria-pressed', 'false'); }
+
+
+  // ---------- hotspots
+  const hsWrap = document.getElementById('hs'), pop = document.getElementById('pop');
+  const popImg = pop.querySelector('img'), popTag = pop.querySelector('small'), popT = pop.querySelector('b'), popD = pop.querySelector('p');
+  const ray = new THREE.Raycaster(), v = new THREE.Vector3();
+  let model = null, active = -1, pinned = false, frame = 0;
+  const fine = matchMedia('(hover: hover) and (pointer: fine)').matches;
+  HOTS.forEach((h, i) => {
+    h.v = new THREE.Vector3(...h.p);
+    const b = document.createElement('button');
+    b.className = 'hot off'; b.type = 'button';
+    b.setAttribute('aria-label', h.tag + ': ' + h.t); b.setAttribute('aria-expanded', 'false');
+    b.innerHTML = '<span>' + (i + 1) + '</span>';
+    if (fine) {
+      b.addEventListener('mouseenter', () => { if (!pinned) show(i); });
+      b.addEventListener('mouseleave', () => { if (!pinned) hide(); });
+    }
+    b.addEventListener('click', e => { e.stopPropagation(); if (active === i && pinned) { hide(); } else { pinned = true; show(i); } });
+    hsWrap.appendChild(b); h.el = b;
+    new Image().src = h.img;
+  });
+  function show(i) {
+    const h = HOTS[i]; active = i;
+    HOTS.forEach((o, j) => o.el.setAttribute('aria-expanded', String(j === i)));
+    popImg.src = h.img; popImg.alt = 'Detalle: ' + h.t;
+    popTag.textContent = h.tag; popT.textContent = h.t; popD.textContent = h.d;
+    pop.classList.add('on'); controls.autoRotate = false; place();
+  }
+  function hide() {
+    active = -1; pinned = false; pop.classList.remove('on');
+    HOTS.forEach(o => o.el.setAttribute('aria-expanded', 'false'));
+    if (spin.getAttribute('aria-pressed') === 'true') controls.autoRotate = true;
+  }
+  function place() {
+    if (active < 0) return;
+    const h = HOTS[active], x = h.sx, y = h.sy, w = pop.offsetWidth, ht = pop.offsetHeight, m = 12;
+    let left = x + 28, top = y - ht / 2;
+    if (left + w > innerWidth - m) left = x - 28 - w;
+    if (left < m) { left = Math.min(Math.max(x - w / 2, m), innerWidth - w - m); top = y + 30; if (top + ht > innerHeight - 80) top = y - 30 - ht; }
+    top = Math.min(Math.max(top, m), innerHeight - ht - m);
+    pop.style.left = left + 'px'; pop.style.top = top + 'px';
+  }
+  canvas.addEventListener('pointerdown', () => { if (pinned) hide(); });
+  addEventListener('keydown', e => { if (e.key === 'Escape') hide(); });
+  function updateHots() {
+    frame++;
+    for (const h of HOTS) {
+      v.copy(h.v).project(cam);
+      h.sx = (v.x + 1) / 2 * innerWidth; h.sy = (1 - v.y) / 2 * innerHeight;
+      h.el.style.transform = `translate(${h.sx}px,${h.sy}px)`;
+      if (model && frame % 5 === 0) {
+        const dir = h.v.clone().sub(cam.position), dist = dir.length();
+        ray.set(cam.position, dir.normalize());
+        const hit = ray.intersectObject(model, true)[0];
+        h.hidden = v.z > 1 || (hit && hit.distance < dist - 0.35);
+        h.el.classList.toggle('off', h.hidden);
+      }
+    }
+    if (active >= 0) { if (HOTS[active].hidden) hide(); else place(); }
+  }
+  renderer.setAnimationLoop(() => { controls.update(); updateHots(); renderer.render(scene, cam); });
+}
+</script>
+</body>
+</html>
